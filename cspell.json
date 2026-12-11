@@ -61,6 +61,7 @@
     "subfolders",
     "targetargs",
     "targetdir",
+    "TESTINGPLATFORM",
     "tscn",
     "typeof",
     "typeparam",
