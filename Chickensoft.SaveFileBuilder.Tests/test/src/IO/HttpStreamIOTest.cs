@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Reflection;
 using System.Text;
 using Chickensoft.SaveFileBuilder.IO;
 using Shouldly;
@@ -861,6 +862,42 @@ public class HttpStreamIOTest : IDisposable
     exception.ShouldBeNull();
     client.Dispose();
   }
+
+  [Fact]
+  public async Task Dispose_WithDisposingFalse_DoesNotDisposeHttpClient()
+  {
+    // Arrange
+    var streamIO = new HttpStreamIO(_httpClient, disposeClient: true);
+
+    // Act
+    InvokeDispose(streamIO, disposing: false);
+
+    // Assert - the client is still usable
+    await Should.NotThrowAsync(async () => await _httpClient.GetAsync("http://test.com", CancellationToken));
+  }
+
+  [Fact]
+  public async Task ReadAsync_ResponseStream_DisposeWithDisposingFalse_DoesNotDisposeResponse()
+  {
+    // Arrange
+    _mockHandler.SetupResponse(HttpStatusCode.OK, "hello world");
+    using var streamIO = new HttpStreamIO(_httpClient, disposeClient: false)
+    {
+      RequestUris = new HttpIORequestUris(ReadUri: new Uri("api/read", UriKind.Relative))
+    };
+    using var stream = await streamIO.ReadAsync(CancellationToken);
+
+    // Act
+    InvokeDispose(stream, disposing: false);
+
+    // Assert - the response content is still readable
+    using var reader = new StreamReader(stream);
+    reader.ReadToEnd().ShouldBe("hello world");
+  }
+
+  private static void InvokeDispose(object target, bool disposing) => target.GetType()
+    .GetMethod("Dispose", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(bool)])!
+    .Invoke(target, [disposing]);
 
   #endregion
 }

@@ -129,6 +129,13 @@ public class SaveFileTest
   }
 
   [Fact]
+  public void Load_WhenExceptionIsThrown_ThrowsLoadException()
+  {
+    MockIO.Setup(io => io.Read()).Throws<Exception>();
+    Should.Throw<LoadException>(SaveFile.Load<string>);
+  }
+
+  [Fact]
   public void Exists_ReturnsIOExists()
   {
     // Arrange
@@ -196,7 +203,7 @@ public class SaveFileTest
   {
     // Arrange
     MockSerializer.Setup(serializer => serializer.Serialize(It.IsAny<Stream>(), It.IsAny<object>(), It.IsAny<Type>()))
-      .Throws<InvalidOperationException>();
+      .Throws<Exception>();
 
     // Act
     Should.Throw<SaveException>(() => SaveFile.Save("test"));
@@ -223,21 +230,5 @@ public class SaveFileTest
     // Assert
     capturedBytes.ShouldNotBeNull();
     capturedBytes.ShouldBe(expectedBytes);
-  }
-
-  [Fact]
-  public async Task SaveAsync_WhenSerializationFails_WriteIsNeverCalled()
-  {
-    // Arrange
-    MockSerializer.Setup(serializer => serializer.Serialize(It.IsAny<Stream>(), It.IsAny<object>(), It.IsAny<Type>()))
-      .Throws<InvalidOperationException>();
-
-    // Act
-    await Should.ThrowAsync<SaveException>(
-      () => SaveFile.SaveAsync("test", cancellationToken: TestContext.Current.CancellationToken).AsTask()
-    );
-
-    // Assert
-    MockIO.Verify(io => io.Write(It.IsAny<Stream>()), Times.Never);
   }
 }

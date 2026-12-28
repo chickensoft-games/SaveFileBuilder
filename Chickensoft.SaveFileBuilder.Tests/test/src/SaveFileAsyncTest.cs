@@ -30,16 +30,16 @@ public class SaveFileAsyncTest
   public void CanSaveSynchronously_IsFalse() => SaveFile.CanSaveSynchronously.ShouldBeFalse();
 
   [Fact]
-  public void Save_ThrowsInvalidOperationException() => Should.Throw<InvalidOperationException>(() => SaveFile.Save("test"));
+  public void Save_ThrowsSynchronousOperationException() => Should.Throw<SynchronousOperationException>(() => SaveFile.Save("test"));
 
   [Fact]
-  public void Load_ThrowsInvalidOperationException() => Should.Throw<InvalidOperationException>(SaveFile.Load<string>);
+  public void Load_ThrowsSynchronousOperationException() => Should.Throw<SynchronousOperationException>(SaveFile.Load<string>);
 
   [Fact]
-  public void Exists_ThrowsInvalidOperationException() => Should.Throw<InvalidOperationException>(() => SaveFile.Exists());
+  public void Exists_ThrowsSynchronousOperationException() => Should.Throw<SynchronousOperationException>(() => SaveFile.Exists());
 
   [Fact]
-  public void Delete_ThrowsInvalidOperationException() => Should.Throw<InvalidOperationException>(SaveFile.Delete);
+  public void Delete_ThrowsSynchronousOperationException() => Should.Throw<SynchronousOperationException>(SaveFile.Delete);
 
   [Fact]
   public void Constructor_WithIStreamIOAndIAsyncStreamSerializer_CreatesInstanceSuccessfully()
@@ -121,6 +121,22 @@ public class SaveFileAsyncTest
   }
 
   [Fact]
+  public async Task SaveAsync_WhenSerializationFails_WriteIsNeverCalled()
+  {
+    // Arrange
+    MockAsyncSerializer.Setup(serializer => serializer.SerializeAsync(It.IsAny<Stream>(), It.IsAny<object>(), It.IsAny<Type>(), CancellationToken))
+      .Throws<InvalidOperationException>();
+
+    // Act
+    await Should.ThrowAsync<SaveException>(
+      () => SaveFile.SaveAsync("test", cancellationToken: CancellationToken).AsTask()
+    );
+
+    // Assert
+    MockAsyncIO.Verify(io => io.WriteAsync(It.IsAny<Stream>()), Times.Never);
+  }
+
+  [Fact]
   public async Task LoadAsync_ReadsDecompressesAndDeserializes()
   {
     // Arrange
@@ -172,6 +188,13 @@ public class SaveFileAsyncTest
     // Assert
     MockAsyncSerializer.Verify();
     data.ShouldBeNull();
+  }
+
+  [Fact]
+  public void LoadAsync_WhenExceptionIsThrown_ThrowsLoadException()
+  {
+    MockAsyncIO.Setup(io => io.ReadAsync(CancellationToken)).Throws<Exception>();
+    Should.Throw<LoadException>(() => SaveFile.LoadAsync<string>(cancellationToken: CancellationToken).AsTask());
   }
 
   [Fact]

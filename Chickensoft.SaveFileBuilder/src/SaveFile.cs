@@ -262,16 +262,22 @@ public partial class SaveFile : ISaveFile
   {
     try
     {
+      TData? data;
 
-      await using var ioStream = _asyncIO is not null
-        ? await _asyncIO.ReadAsync(cancellationToken)
-        : _io!.Read();
+      // The streams are scoped to an inner block, so no code path falls through the end of the using scope without a result.
+      {
+        await using var ioStream = _asyncIO is not null
+          ? await _asyncIO.ReadAsync(cancellationToken)
+          : _io!.Read();
 
-      await using var decompressionStream = _compressor?.Decompress(ioStream);
+        await using var decompressionStream = _compressor?.Decompress(ioStream);
 
-      return _asyncSerializer is not null
-        ? await _asyncSerializer.DeserializeAsync<TData>(decompressionStream ?? ioStream, cancellationToken)
-        : _serializer!.Deserialize<TData>(decompressionStream ?? ioStream);
+        data = _asyncSerializer is not null
+          ? await _asyncSerializer.DeserializeAsync<TData>(decompressionStream ?? ioStream, cancellationToken)
+          : _serializer!.Deserialize<TData>(decompressionStream ?? ioStream);
+      }
+
+      return data;
     }
     catch (Exception ex)
     when (ex is not OperationCanceledException)
