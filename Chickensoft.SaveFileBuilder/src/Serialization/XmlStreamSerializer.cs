@@ -15,6 +15,7 @@ using System.Diagnostics.CodeAnalysis;
 /// </remarks>
 #if NET8_0_OR_GREATER
 [RequiresUnreferencedCode($"{nameof(XmlStreamSerializer)} requires unreferenced code and can break functionality when trimming application code.")]
+[RequiresDynamicCode($"{nameof(XmlStreamSerializer)} requires dynamic code and can break functionality when AOT compiling.")]
 #endif
 public class XmlStreamSerializer : IStreamSerializer
 {
