@@ -199,7 +199,7 @@ public class SaveFileTest
       .Throws<InvalidOperationException>();
 
     // Act
-    Should.Throw<InvalidOperationException>(() => SaveFile.Save("test"));
+    Should.Throw<SaveException>(() => SaveFile.Save("test"));
 
     // Assert
     MockIO.Verify(io => io.Write(It.IsAny<Stream>()), Times.Never);
@@ -233,7 +233,7 @@ public class SaveFileTest
       .Throws<InvalidOperationException>();
 
     // Act
-    await Should.ThrowAsync<InvalidOperationException>(
+    await Should.ThrowAsync<SaveException>(
       () => SaveFile.SaveAsync("test", cancellationToken: TestContext.Current.CancellationToken).AsTask()
     );
 

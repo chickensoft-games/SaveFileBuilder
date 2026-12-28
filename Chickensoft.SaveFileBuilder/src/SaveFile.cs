@@ -22,15 +22,19 @@ public interface ISaveFile
   bool CanSaveSynchronously { get; }
 
   /// <inheritdoc cref="SaveAsync{TData}(TData, CompressionLevel, CancellationToken)" />
+  /// <exception cref="SynchronousOperationException" />
   void Save<TData>(TData data, CompressionLevel compressionLevel = default);
 
   /// <inheritdoc cref="LoadAsync{TData}(CancellationToken)" />
+  /// <exception cref="SynchronousOperationException" />
   TData? Load<TData>();
 
   /// <inheritdoc cref="ExistsAsync(CancellationToken)" />
+  /// <exception cref="SynchronousOperationException" />
   bool Exists();
 
   /// <inheritdoc cref="DeleteAsync(CancellationToken)" />
+  /// <exception cref="SynchronousOperationException" />
   void Delete();
 
   /// <summary>Saves data to the save file.</summary>
@@ -38,12 +42,14 @@ public interface ISaveFile
   /// <param name="data">The data to save.</param>
   /// <param name="compressionLevel">Compression level whether to emphasize speed or efficiency when compressing.</param>
   /// <param name="cancellationToken">A cancellation token that can be used to cancel the asynchronous save operation.</param>
+  /// <exception cref="SaveException" />
   ValueTask SaveAsync<TData>(TData data, CompressionLevel compressionLevel = default, CancellationToken cancellationToken = default);
 
   /// <summary>Loads data from the save file.</summary>
   /// <typeparam name="TData">The type of the data to load. This can be any type that the serializer can handle.</typeparam>
   /// <param name="cancellationToken">A cancellation token that can be used to cancel the asynchronous load operation.</param>
   /// <returns>The loaded data, or <see langword="null"/> if the save file does not exist or deserialization fails.</returns>
+  /// <exception cref="LoadException" />
   ValueTask<TData?> LoadAsync<TData>(CancellationToken cancellationToken = default);
 
   /// <summary>Determines whether the save file exists.</summary>
@@ -76,8 +82,14 @@ public partial class SaveFile : ISaveFile
 #endif
   public bool CanSaveSynchronously => _io is not null && _serializer is not null;
 
-  private static InvalidOperationException SynchronousOperationNotAllowedException()
+  private static SynchronousOperationException GetSynchronousOperationException()
     => new($"Synchronous operation is not allowed because either the {nameof(IStreamIO)} or the {nameof(IStreamSerializer)} of the {nameof(SaveFile)} is null.");
+
+  private static SaveException GetSaveException(Exception innerException)
+    => new("Something went wrong during saving, the data has not been saved. Check the innerException for cause.", innerException);
+
+  private static LoadException GetLoadException(Exception innerException)
+    => new("Something went wrong during loading, the data has not been loaded. Check the innerException for cause.", innerException);
 
   private readonly IStreamIO? _io;
   private readonly IAsyncStreamIO? _asyncIO;
@@ -146,20 +158,27 @@ public partial class SaveFile : ISaveFile
   {
     if (!CanSaveSynchronously)
     {
-      throw SynchronousOperationNotAllowedException();
+      throw GetSynchronousOperationException();
     }
 
-    // Create a memory stream to hold the serialized and compressed data.
-    // If any of the operations fail, the buffer will be disposed of and the underlying I/O source will not be affected.
-    using var buffer = new MemoryStream();
-    using (var compressionStream = _compressor?.Compress(buffer, compressionLevel, true))
+    try
     {
-      _serializer!.Serialize(compressionStream ?? buffer, data);
-    }
-    buffer.Position = 0;
+      // Create a memory stream to hold the serialized and compressed data.
+      // If any of the operations fail, the buffer will be disposed of and the underlying I/O source will not be affected.
+      using var buffer = new MemoryStream();
+      using (var compressionStream = _compressor?.Compress(buffer, compressionLevel, true))
+      {
+        _serializer!.Serialize(compressionStream ?? buffer, data);
+      }
+      buffer.Position = 0;
 
-    // Write the buffer to the underlying I/O source.
-    _io!.Write(buffer);
+      // Write the buffer to the underlying I/O source.
+      _io!.Write(buffer);
+    }
+    catch (Exception ex)
+    {
+      throw GetSaveException(ex);
+    }
   }
 
   /// <inheritdoc />
@@ -170,23 +189,30 @@ public partial class SaveFile : ISaveFile
   {
     if (!CanSaveSynchronously)
     {
-      throw SynchronousOperationNotAllowedException();
+      throw GetSynchronousOperationException();
     }
 
-    using var ioStream = _io!.Read();
-    using var decompressionStream = _compressor?.Decompress(ioStream);
-    return _serializer!.Deserialize<TData>(decompressionStream ?? ioStream);
+    try
+    {
+      using var ioStream = _io!.Read();
+      using var decompressionStream = _compressor?.Decompress(ioStream);
+      return _serializer!.Deserialize<TData>(decompressionStream ?? ioStream);
+    }
+    catch (Exception ex)
+    {
+      throw GetLoadException(ex);
+    }
   }
 
   /// <inheritdoc />
-  public bool Exists() => _io is not null ? _io.Exists() : throw SynchronousOperationNotAllowedException();
+  public bool Exists() => _io is not null ? _io.Exists() : throw GetSynchronousOperationException();
 
   /// <inheritdoc />
   public void Delete()
   {
     if (_io is null)
     {
-      throw SynchronousOperationNotAllowedException();
+      throw GetSynchronousOperationException();
     }
 
     _io.Delete();
@@ -195,45 +221,63 @@ public partial class SaveFile : ISaveFile
   /// <inheritdoc />
   public async ValueTask SaveAsync<TData>(TData data, CompressionLevel compressionLevel = default, CancellationToken cancellationToken = default)
   {
-    // Create a memory stream to hold the serialized and compressed data.
-    // If any of the operations fail, the buffer will be disposed of and the underlying I/O source will not be affected.
-    await using var buffer = new MemoryStream();
-    await using (var compressionStream = _compressor?.Compress(buffer, compressionLevel, true))
+    try
     {
-      if (_asyncSerializer is not null)
+
+      // Create a memory stream to hold the serialized and compressed data.
+      // If any of the operations fail, the buffer will be disposed of and the underlying I/O source will not be affected.
+      await using var buffer = new MemoryStream();
+      await using (var compressionStream = _compressor?.Compress(buffer, compressionLevel, true))
       {
-        await _asyncSerializer.SerializeAsync(compressionStream ?? buffer, data, cancellationToken);
+        if (_asyncSerializer is not null)
+        {
+          await _asyncSerializer.SerializeAsync(compressionStream ?? buffer, data, cancellationToken);
+        }
+        else
+        {
+          _serializer!.Serialize(compressionStream ?? buffer, data);
+        }
+      }
+      buffer.Position = 0;
+
+      // Write the buffer to the underlying I/O source, either synchronously or asynchronously based on the availability of _asyncIO.
+      if (_asyncIO is not null)
+      {
+        await _asyncIO.WriteAsync(buffer, cancellationToken);
       }
       else
       {
-        _serializer!.Serialize(compressionStream ?? buffer, data);
+        _io!.Write(buffer);
       }
     }
-    buffer.Position = 0;
-
-    // Write the buffer to the underlying I/O source, either synchronously or asynchronously based on the availability of _asyncIO.
-    if (_asyncIO is not null)
+    catch (Exception ex)
+    when (ex is not OperationCanceledException)
     {
-      await _asyncIO.WriteAsync(buffer, cancellationToken);
-    }
-    else
-    {
-      _io!.Write(buffer);
+      throw GetSaveException(ex);
     }
   }
 
   /// <inheritdoc />
   public async ValueTask<TData?> LoadAsync<TData>(CancellationToken cancellationToken = default)
   {
-    await using var ioStream = _asyncIO is not null
-      ? await _asyncIO.ReadAsync(cancellationToken)
-      : _io!.Read();
+    try
+    {
 
-    await using var decompressionStream = _compressor?.Decompress(ioStream);
+      await using var ioStream = _asyncIO is not null
+        ? await _asyncIO.ReadAsync(cancellationToken)
+        : _io!.Read();
 
-    return _asyncSerializer is not null
-      ? await _asyncSerializer.DeserializeAsync<TData>(decompressionStream ?? ioStream, cancellationToken)
-      : _serializer!.Deserialize<TData>(decompressionStream ?? ioStream);
+      await using var decompressionStream = _compressor?.Decompress(ioStream);
+
+      return _asyncSerializer is not null
+        ? await _asyncSerializer.DeserializeAsync<TData>(decompressionStream ?? ioStream, cancellationToken)
+        : _serializer!.Deserialize<TData>(decompressionStream ?? ioStream);
+    }
+    catch (Exception ex)
+    when (ex is not OperationCanceledException)
+    {
+      throw GetLoadException(ex);
+    }
   }
 
   /// <inheritdoc />
